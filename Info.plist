@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>BASSmac</string>
+	<key>CFBundleDisplayName</key>
+	<string>BASSmac</string>
+	<key>CFBundleExecutable</key>
+	<string>BASSmac</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.nativemoduleplayer.prototype</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.icns</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleVersion</key>
+	<string>17</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.6.8</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.music</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Audio or tracker module</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>mp3</string>
+				<string>mp2</string>
+				<string>ogg</string>
+				<string>wav</string>
+				<string>aiff</string>
+				<string>flac</string>
+				<string>m4a</string>
+				<string>xm</string>
+				<string>it</string>
+				<string>s3m</string>
+				<string>mod</string>
+				<string>mtm</string>
+				<string>umx</string>
+				<string>mo3</string>
+				<string>mid</string>
+				<string>midi</string>
+				<string>kar</string>
+				<string>rmi</string>
+				<string>opus</string>
+				<string>ape</string>
+				<string>wma</string>
+				<string>webm</string>
+				<string>mka</string>
+				<string>mkv</string>
+				<string>aac</string>
+				<string>alac</string>
+				<string>caf</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
