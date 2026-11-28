@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101012">
+  <meta name="description" content="BASSmac is an experimental, compact native ARM64 music player for macOS, powered by BASS. Explore the player and download the development source preview.">
+  <meta property="og:title" content="BASSmac — All about the music.">
+  <meta property="og:description" content="A compact, configurable, native Apple Silicon music player powered by BASS.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/player.webp">
+  <title>BASSmac — Native music player for macOS</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="config.js"></script>
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar" id="top">
+    <div class="wrap nav">
+      <a class="brand" href="#top" aria-label="BASSmac home"><img src="assets/icon.png" width="44" height="44" alt=""><span>BASS<span class="brand-red">mac</span></span></a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#formats">Formats</a>
+        <a href="#get">Get started</a>
+        <a href="#release" class="nav-release">Releases</a>
+      </nav>
+      <a href="#get" class="button button-small nav-cta">Get BASSmac <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="signal-dot"></span> BUILT FOR APPLE SILICON</p>
+        <h1 id="hero-title">All about<br>the music<span class="red">.</span><br><span class="muted-title">Nothing in<br>the way.</span></h1>
+        <p class="intro">A compact, configurable music player for macOS. Native AppKit, the BASS audio engine, and a focus on your own music collection.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="downloads/BASSmac-0.6.8-source.zip" download><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg> Download source</a>
+          <a class="button secondary" data-repo-link="releases" href="#release">View release <span aria-hidden="true">↗</span></a>
+        </div>
+        <p class="hero-meta">v0.6.8 <span>·</span> macOS 12+ target <span>·</span> ARM64 <span>·</span> Development preview</p>
+      </div>
+      <figure class="hero-art">
+        <div class="hero-visual"><img src="assets/player.webp" width="1536" height="1024" alt="Concept illustration of the BASSmac window in dark mode with a red-accented playlist, transport controls, seek bar and rotary volume knob." fetchpriority="high"></div>
+        <figcaption><span class="figure-index">01 / PLAYER</span><span>Interface illustration · not a captured screenshot</span></figcaption>
+      </figure>
+    </section>
+    <div class="spec-band"><div class="wrap specs">
+      <div><span class="spec-kicker">ARCHITECTURE</span><strong>Native ARM64</strong><span>Swift · AppKit · C</span></div>
+      <div><span class="spec-kicker">AUDIO ENGINE</span><strong>Powered by BASS</strong><span>Modules and modern codecs</span></div>
+      <div><span class="spec-kicker">DESKTOP</span><strong>Compact by design</strong><span>Normal, collapsed and mini</span></div>
+      <div><span class="spec-kicker">APPROACH</span><strong>Play your files</strong><span>No mandatory music library</span></div>
+    </div></div>
+    <section id="features" class="wrap section">
+      <div class="section-heading"><div><p class="eyebrow">01 / THE PLAYER</p><h2>Small window.<br>Serious playback.</h2></div><p>Inspired by the simplicity of classic desktop audio players, with native macOS controls and configurable playback underneath.</p></div>
+      <div class="feature-grid">
+        <article class="feature"><svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg><h3>Native at its core</h3><p>Built for Apple Silicon with Swift, AppKit and C. No Electron, Wine or Windows plug-in emulation.</p></article>
+        <article class="feature"><svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h18M3 15h18M8 3v18m8-18v18"/><rect x="5.5" y="6.5" width="5" height="5" rx="1" class="icon-fill"/><rect x="13.5" y="12.5" width="5" height="5" rx="1" class="icon-fill"/></svg><h3>Dial in your sound</h3><p>Adjust BASS buffers, output device, resampling, tracker playback, nine-band EQ and optional effects.</p></article>
+        <article class="feature"><svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-14 3h7m-7 4h10M17 6.5h1"/></svg><h3>Your playlist, your way</h3><p>Embedded tags, drag-to-reorder, multiple selection, detached playlists, track counts and total duration.</p></article>
+        <article class="feature"><svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M5 10h10m-5-3v6m7-5 3 2-3 2zM5 16h14"/></svg><h3>Touch Bar & hotkeys</h3><p>Seek, play/pause and skip on compatible MacBook Pro models, with optional global shortcuts and Now Playing integration.</p></article>
+        <article class="feature"><svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01M10 6.5h8M10 17.5h8"/></svg><h3>Network collections</h3><p>Designed for mounted SMB/NAS shares, with asynchronous seeking, configurable read-ahead and a bounded temporary disk cache.</p></article>
+        <article class="feature"><svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.7 6.5M3 12V6m0 6h6"/><path d="M12 7v5l3 2"/></svg><h3>Pick up where you left off</h3><p>Remembers your last track, playback position, window layout and volume. Press Play after launch to resume.</p></article>
+      </div>
+    </section>
+    <section id="formats" class="format-section">
+      <div class="wrap format-layout section">
+        <div><p class="eyebrow">02 / FORMAT SUPPORT</p><h2>From MOD<br>to modern.</h2><p class="body-copy">The BASS engine brings tracker-module playback together with familiar audio formats. Native add-ons expand decoding without a Windows compatibility layer.</p><a class="text-link" href="https://www.un4seen.com/">Explore the BASS audio engine <span aria-hidden="true">↗</span></a></div>
+        <div class="format-panel">
+          <div class="format-row"><div><h3>Everyday audio</h3><p>Core and native platform decoding</p></div><div class="chips"><span>MP3</span><span>WAV</span><span>AIFF</span><span>OGG</span><span>AAC</span><span>ALAC</span></div></div>
+          <div class="format-row"><div><h3>Tracker modules</h3><p>Configurable module rendering</p></div><div class="chips"><span>MOD</span><span>XM</span><span>IT</span><span>S3M</span><span>MO3</span><span>MTM</span></div></div>
+          <div class="format-row"><div><h3>Native add-ons</h3><p>Downloaded at build time</p></div><div class="chips"><span>FLAC</span><span>Opus</span><span>APE</span><span>WebM</span><span>MIDI</span></div></div>
+          <div class="format-row"><div><h3>Optional WMA</h3><p>Unprotected audio only</p></div><div class="chips"><span class="optional">FFmpeg fallback</span></div></div>
+          <p class="fineprint">MIDI requires a compatible SoundFont. WMA uses an optional native FFmpeg conversion path. Decoder support and playback behaviour require testing on the target Mac.</p>
+        </div>
+      </div>
+    </section>
+    <section class="wrap section controls-section" aria-labelledby="controls-title">
+      <div class="section-heading"><div><p class="eyebrow">03 / CONTROLS</p><h2 id="controls-title">Everything within reach.</h2></div><p>Compact controls with system appearance and accent colours. The interface stays focused on playback.</p></div>
+      <div class="control-grid">
+        <article class="control-card"><div class="control-art knob-art" aria-hidden="true"><svg viewBox="0 0 160 160" class="knob-svg"><defs><linearGradient id="dial" x2="0" y2="1"><stop offset="0" stop-color="#4a4b50"/><stop offset="1" stop-color="#202124"/></linearGradient></defs><path d="M35 125 A64 64 0 1 1 125 125" stroke="#353539" stroke-width="10" stroke-linecap="round" fill="none"/><path d="M35 125 A64 64 0 1 1 137 52" stroke="#fa343d" stroke-width="10" stroke-linecap="round" fill="none"/><circle cx="80" cy="80" r="47" fill="url(#dial)" stroke="#666"/><path d="M99 62l13-13" stroke="#ff525b" stroke-width="7" stroke-linecap="round"/></svg></div><h3>Rotary volume</h3><p>Drag the knob or use the scroll wheel. The accent-coloured ring and pointer show the volume.</p></article>
+        <article class="control-card"><div class="control-art compact-art" aria-hidden="true"><div class="mini-window"><div class="mini-title"><span class="traffic"><i></i><i></i><i></i></span><b>BASSmac</b><span class="mini-viz"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="mini-line"><span>Orbital — Halcyon</span><span class="mini-time">3:42 / -5:45</span></div><div class="mini-seek"><span></span></div><div class="mini-transport"><span>◀◀　Ⅱ　■　▶▶</span><span>☷　⚙</span></div></div></div><h3>Mini mode</h3><p>A 276 × 68-point content area, plus the native title bar. Keep playback nearby without giving up desktop space.</p></article>
+        <article class="control-card"><div class="control-art touch-art" aria-hidden="true"><div class="touch-strip"><img src="assets/icon.png" alt="" width="24" height="24"><div class="touch-track"><span></span></div><b>◀◀</b><b>▶</b><b>▶▶</b></div></div><h3>Touch Bar scrubber</h3><p>Tap or drag across the track to seek, then use the transport buttons. System-wide Now Playing presentation is managed by macOS.</p></article>
+      </div>
+      <p class="fineprint control-note">Control illustrations are schematic, not screenshots.</p>
+    </section>
+    <section id="get" class="get-section"><div class="wrap section get-layout">
+      <div><p class="eyebrow">04 / GET BASSMAC</p><h2>Ready to<br>press play?</h2><p class="body-copy">BASSmac is currently a development preview. Download the source, build on an Apple Silicon Mac, and try it with your own music.</p><div class="download-panel"><img src="assets/icon.png" alt="" width="56" height="56"><div><strong>BASSmac 0.6.8</strong><span>Source archive · ZIP · 1.3 MB</span></div><a class="button primary button-small" href="downloads/BASSmac-0.6.8-source.zip" download>Download <span aria-hidden="true">↓</span></a></div><p class="fineprint">No compiled or notarized installer is included in this website package. <a data-repo-link="releases" href="#release">Check releases</a> for distribution updates.</p></div>
+      <div class="build-panel"><p class="eyebrow">BUILD FROM SOURCE</p><h3>Three steps on your Mac.</h3><ol class="steps"><li>Install Apple's Command Line Tools if needed.<div class="codebox"><code>xcode-select --install</code><button class="copy" type="button" data-copy="xcode-select --install" aria-label="Copy command">Copy</button></div></li><li>Extract the source archive, open Terminal in its BASSmac folder, then run:<div class="codebox"><code>./build.sh</code><button class="copy" type="button" data-copy="./build.sh" aria-label="Copy build command">Copy</button></div></li><li>Launch the compiled app.<div class="codebox"><code>open "dist/BASSmac.app"</code><button class="copy" type="button" data-copy="open &quot;dist/BASSmac.app&quot;" aria-label="Copy launch command">Copy</button></div></li></ol><p class="fineprint">Internet access is needed for the initial BASS SDK downloads. The build is locally signed; public distribution requires separate signing/notarization and license review.</p><a class="text-link" data-repo-link="repository" href="#release">View project & release information <span aria-hidden="true">↗</span></a></div>
+    </div></section>
+    <section id="release" class="wrap section release-section">
+      <div class="section-heading"><div><p class="eyebrow">05 / DEVELOPMENT</p><h2>Latest preview.</h2></div><p>Experimental software. The ARM64 build, audio playback and native macOS behaviour of this specific release are not fully verified.</p></div>
+      <article class="release-card"><div class="release-label"><p class="release-version">v0.6.8</p><span>Development preview</span></div><div><h3>Playback resume & refined controls</h3><p>Save the last confirmed playback position across launches. A rotary volume knob, wider Touch Bar scrubber and refined playlist statistics make everyday playback more convenient.</p><div class="release-links"><a class="text-link" href="downloads/BASSmac-0.6.8-source.zip" download>Download source <span aria-hidden="true">↓</span></a><a class="text-link" data-repo-link="releases" href="#get">Build instructions <span aria-hidden="true">↗</span></a></div></div></article>
+      <div class="faq"><h3>Good to know</h3><details><summary>Is this a port of XMPlay?</summary><p>No. BASSmac is an independently developed native macOS player inspired by XMPlay. It uses the BASS SDK, not XMPlay's proprietary application source or Windows plug-ins.</p></details><details><summary>Does it require Apple Silicon?</summary><p>The build targets ARM64 on macOS 12 or later. Intel binaries are not included. Native operation and specific macOS versions still need release testing.</p></details><details><summary>Will every network seek be instant?</summary><p>No. Read-ahead and the temporary disk cache can help, and blocking seek operations are dispatched away from the AppKit event loop. Cache misses and stalled network I/O may still delay playback.</p></details><details><summary>How is BASS licensed?</summary><p>BASS and its add-ons have separate proprietary licensing terms. Consult <a href="https://www.un4seen.com/">Un4seen Developments</a> before distributing or commercializing builds. No software license for the BASSmac source is asserted by this website.</p></details></div>
+    </section>
+  </main>
+  <footer><div class="wrap footer-inner"><a class="brand" href="#top"><img src="assets/icon.png" width="34" height="34" alt=""><span>BASS<span class="brand-red">mac</span></span></a><p>Independent development preview.<br>Powered by BASS from Un4seen Developments.</p><div class="footer-links"><a data-repo-link="repository" href="#get">Source</a><a data-repo-link="releases" href="#release">Releases</a><a data-repo-link="issues" href="#release" hidden>Issues</a><a href="#top">Back to top ↑</a></div></div></footer>
+</body>
+</html>
