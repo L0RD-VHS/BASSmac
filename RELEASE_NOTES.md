@@ -1,11 +1,9 @@
-# Playlist and window refinements
+# One-way magnetic playlist windows
 
-BASSmac 0.6.9 adds FST module recognition, single-pass tracker playback, per-track durations, Select All, finite shuffled playback, a smooth seek thumb, magnetic detached playlists, animated playlist drawers, and display-aware window restoration. The release script packages source, updates the website and publishes GitHub releases from a single version number.
+BASSmac 0.6.10 makes the main player the only leader of an attached playlist. Move the player to carry the attached playlist; drag the playlist itself independently and release it near an edge to attach again. Pull it away to detach, without a modifier key.
 
-- FST uses BASS's native module decoder first; optional ARM64 FFmpeg with libopenmpt handles files BASS rejects.
-- Tracker backward-jump stopping is enabled; intentional backward jumps can shorten certain modules. Repeat Playlist remains an explicit queue-level choice.
-- Cmd+A selects the active playlist. Lengths are read asynchronously; unavailable lengths are shown as a dash.
-- Drag either detached window to within 14 points of an edge to attach. Drag either to move both; hold Option while dragging to release the attachment.
-- Main and detached window geometry is saved before close and restored relative to the original display when available.
-- The seek thumb interpolates between decoder snapshots, without extra audio polling.
-- The native AppKit build, named tracker files and physical multi-monitor behaviour still require testing on macOS.
+- Snap on playlist drag release within the existing 14-point threshold. Option-drag bypasses snapping.
+- An independent playlist never follows or gets picked up by a passing main window.
+- Existing saved window positions and attachment data remain compatible.
+- All playback features and the selected icon remain unchanged.
+- GitHub Desktop users can prepare the source and website with `./release.sh --prepare`, then commit and push in the GUI.

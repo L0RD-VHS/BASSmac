@@ -139,6 +139,8 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         return try? JSONDecoder().decode(PlaylistAttachment.self, from: data)
     }()
     private var arrangingWindows = false
+    private var playlistMoveTimer: Timer?
+    private var playlistMoveSuppressesSnap = false
     private var closingMainWindow = false
     private var opening = false
     private var pollInFlight = false
@@ -298,14 +300,14 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         visualizer?.setMode(.flat)
         systemNowPlaying?.shutdown()
-        timer?.invalidate(); seekAnimationTimer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; saveWindowState()
+        timer?.invalidate(); seekAnimationTimer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; cancelPlaylistMove(); saveWindowState()
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }; np_hotkeys_shutdown(); np_set_end_callback(nil)
         persistPlaylist()
         terminating = true; metadataQueue.cancelAllOperations()
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminatingAudio { return .terminateLater }
-        terminatingAudio = true; terminating = true; timer?.invalidate(); seekAnimationTimer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; saveWindowState(); persistPlaylist()
+        terminatingAudio = true; terminating = true; timer?.invalidate(); seekAnimationTimer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; cancelPlaylistMove(); saveWindowState(); persistPlaylist()
         let checkpointToken: UInt32? = loaded ? generation : nil
         metadataQueue.cancelAllOperations(); generation &+= 1; systemNowPlaying?.shutdown()
         let finish: () -> Void = { [weak self] in
@@ -385,31 +387,59 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     }
     private func alignAttachedPlaylist() {
         guard playlistDetached, let a = attachment, let main = playerWindow, let list = playlistWindow, !arrangingWindows else { return }
-        let frame = a.playlistFrame(main: main.frame, size: list.frame.size)
+        let frame = PlaylistAttachment.followingFrame(main: main.frame, playlist: list.frame, attachment: a)
         guard frame != list.frame else { return }
         // Never restore a snapped window onto a disconnected monitor.
         guard WindowPlacement.visible(frame, screens: NSScreen.screens.map(\.visibleFrame)) else { attachment = nil; return }
         arrangingWindows = true; defer { arrangingWindows = false }
         list.setFrame(frame, display: true)
     }
+    private func cancelPlaylistMove() {
+        playlistMoveTimer?.invalidate(); playlistMoveTimer = nil
+        playlistMoveSuppressesSnap = false
+    }
+    private func finishPlaylistMove() {
+        let allowSnap = !playlistMoveSuppressesSnap && !NSEvent.modifierFlags.contains(.option)
+        cancelPlaylistMove()
+        guard playlistDetached, !terminating, !closingMainWindow, playerWindow.isVisible, playlistWindow.isVisible else { return }
+        attachment = PlaylistAttachment.afterPlaylistMove(main: playerWindow.frame, playlist: playlistWindow.frame, allowSnap: allowSnap)
+        alignAttachedPlaylist(); saveWindowState()
+    }
+    private func beginPlaylistMove() {
+        // Clear the link immediately so the playlist can be dragged freely.
+        // Only its final location determines a new attachment. A short-lived
+        // timer checks mouse release even if AppKit's title-bar tracking loop
+        // consumes the mouse-up event. No polling occurs outside a drag.
+        attachment = nil
+        playlistMoveSuppressesSnap = NSEvent.modifierFlags.contains(.option)
+        guard playlistMoveTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self = self, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            self.finishPlaylistMove()
+        }
+        playlistMoveTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+    }
     func windowDidMove(_ notification: Notification) {
-        guard launched, !rebuilding, !arrangingWindows, !terminating,
+        guard launched, !rebuilding, !arrangingWindows, !terminating, !closingMainWindow,
               let w = notification.object as? NSWindow, w === playerWindow || w === playlistWindow else { return }
         if playlistDetached, playerWindow.isVisible, playlistWindow.isVisible {
-            let option = NSEvent.modifierFlags.contains(.option)
-            let dragging = NSApp.currentEvent?.type == .leftMouseDragged || NSEvent.pressedMouseButtons & 1 != 0
-            if option && dragging { attachment = nil }
-            else if let a = attachment {
-                if w === playerWindow { alignAttachedPlaylist() }
-                else if dragging {
-                    let frame = a.mainFrame(playlist: playlistWindow.frame, size: playerWindow.frame.size)
-                    if WindowPlacement.visible(frame, screens: NSScreen.screens.map(\.visibleFrame)) {
-                        arrangingWindows = true; playerWindow.setFrame(frame, display: true); arrangingWindows = false
-                    } else { attachment = nil }
-                } else { alignAttachedPlaylist() }
-            } else if dragging {
-                attachment = PlaylistAttachment.nearby(main: playerWindow.frame, playlist: playlistWindow.frame)
+            if w === playerWindow {
+                // The player is the only window that may lead an attachment.
+                // Do not automatically pick up a nearby independent playlist.
                 alignAttachedPlaylist()
+            } else {
+                // Ignore delayed notifications from our own follower movement.
+                let expected = PlaylistAttachment.followingFrame(main: playerWindow.frame, playlist: playlistWindow.frame, attachment: attachment)
+                if attachment != nil && abs(expected.minX - playlistWindow.frame.minX) < 0.5 && abs(expected.minY - playlistWindow.frame.minY) < 0.5 { return }
+                if NSEvent.pressedMouseButtons & 1 != 0 {
+                    beginPlaylistMove()
+                    return
+                }
+                // Also handle a final move notification delivered after mouse-up.
+                finishPlaylistMove()
+                return
             }
         }
         saveWindowState()
@@ -1188,7 +1218,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         saveNormalDimensions()
         if playlistDetached {
             // Explicitly asking for the embedded playlist docks it, even in mini mode.
-            playlistDetached = false; compact = false; playlistExpanded = true
+            cancelPlaylistMove(); playlistDetached = false; compact = false; playlistExpanded = true
             playlistWindow.orderOut(nil)
         } else if compact { compact = false; playlistExpanded = true }
         else { playlistExpanded.toggle() }
@@ -1199,7 +1229,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         guard detached != playlistDetached else { return }
         // Save the expanded dimensions before collapsing. Do not overwrite
         // the embedded preference while the playlist is detached.
-        saveWindowState(); saveNormalDimensions(); playlistDetached = detached
+        cancelPlaylistMove(); saveWindowState(); saveNormalDimensions(); playlistDetached = detached
         prefs.set(detached, forKey: "separatePlaylistVisible")
         rebuildPlayer(animateDrawer: true)
         if detached {

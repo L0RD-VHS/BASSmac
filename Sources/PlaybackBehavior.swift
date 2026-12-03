@@ -62,13 +62,16 @@ struct PlaylistAttachment: Codable, Equatable {
         case .bottom: return CGRect(x: x+offset, y: main.minY-size.height, width: size.width, height: size.height)
         }
     }
-    func mainFrame(playlist: CGRect, size: CGSize) -> CGRect {
-        switch edge {
-        case .left: return CGRect(x: playlist.maxX, y: playlist.maxY-offset-size.height, width: size.width, height: size.height)
-        case .right: return CGRect(x: playlist.minX-size.width, y: playlist.maxY-offset-size.height, width: size.width, height: size.height)
-        case .top: return CGRect(x: playlist.minX-offset, y: playlist.minY-size.height, width: size.width, height: size.height)
-        case .bottom: return CGRect(x: playlist.minX-offset, y: playlist.maxY, width: size.width, height: size.height)
-        }
+    // A playlist drag never produces a new main-window frame. Resolve its
+    // attachment only after the user finishes moving the playlist.
+    static func afterPlaylistMove(main: CGRect, playlist: CGRect, allowSnap: Bool = true) -> Self? {
+        guard allowSnap else { return nil }
+        return nearby(main: main, playlist: playlist)
+    }
+    // Main-window movement follows an existing attachment only. Passing near
+    // an independent playlist must not pick it up or change its position.
+    static func followingFrame(main: CGRect, playlist: CGRect, attachment: Self?) -> CGRect {
+        attachment?.playlistFrame(main: main, size: playlist.size) ?? playlist
     }
 }
 

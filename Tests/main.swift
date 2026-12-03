@@ -308,11 +308,26 @@ for (edge, nearby) in edges {
     let attachment = PlaylistAttachment.nearby(main: mainFrame, playlist: nearby)
     check(attachment?.edge == edge, "Snap to \(edge.rawValue) edge")
     let snapped = attachment!.playlistFrame(main: mainFrame, size: playlistSize)
-    check(attachment!.mainFrame(playlist: snapped, size: mainFrame.size) == mainFrame, "Attachment inverse preserves main placement for \(edge.rawValue)")
     let moved = mainFrame.offsetBy(dx: 120, dy: -45)
-    check(attachment!.playlistFrame(main: moved, size: playlistSize) == snapped.offsetBy(dx: 120, dy: -45), "Attached window follows translation for \(edge.rawValue)")
+    check(PlaylistAttachment.followingFrame(main: moved, playlist: snapped, attachment: attachment) == snapped.offsetBy(dx: 120, dy: -45), "Attached playlist follows player translation for \(edge.rawValue)")
+    check(PlaylistAttachment.followingFrame(main: moved, playlist: snapped, attachment: nil) == snapped, "Independent playlist stays put when main moves for \(edge.rawValue)")
+    check(PlaylistAttachment.afterPlaylistMove(main: mainFrame, playlist: nearby) == attachment, "Playlist release attaches on \(edge.rawValue)")
+    check(PlaylistAttachment.afterPlaylistMove(main: mainFrame, playlist: nearby, allowSnap: false) == nil, "Option-drag suppresses attachment on \(edge.rawValue)")
+    let far = CGRect(x: 800, y: 800, width: 350, height: 290)
+    let released = PlaylistAttachment.afterPlaylistMove(main: mainFrame, playlist: far)
+    check(released == nil, "Dragging playlist away releases \(edge.rawValue) attachment")
+    check(PlaylistAttachment.followingFrame(main: moved, playlist: far, attachment: released) == far, "Released playlist remains independent for \(edge.rawValue)")
+    let persisted = try! JSONDecoder().decode(PlaylistAttachment.self, from: JSONEncoder().encode(attachment!))
+    check(persisted == attachment, "Existing saved attachment is compatible for \(edge.rawValue)")
 }
 check(PlaylistAttachment.nearby(main: mainFrame, playlist: CGRect(x: 800, y: 800, width: 350, height: 290)) == nil, "Faraway windows remain independent")
+// A playlist can be slid along the attached edge, then follow with its new offset.
+let originalRight = edges.first { $0.0 == .right }!.1
+let slidRight = originalRight.offsetBy(dx: 0, dy: -48)
+let newRight = PlaylistAttachment.afterPlaylistMove(main: mainFrame, playlist: slidRight)!
+check(newRight.edge == .right && newRight.offset == -48, "Moving only the playlist changes its attachment offset")
+check(newRight.playlistFrame(main: mainFrame, size: playlistSize).maxY == slidRight.maxY, "Snap preserves the new offset along the edge")
+check(PlaylistAttachment.followingFrame(main: mainFrame.offsetBy(dx: 8, dy: 0), playlist: originalRight, attachment: nil) == originalRight, "Main movement cannot magnetically acquire an independent playlist")
 let leftDisplay = CGRect(x: -1920, y: 0, width: 1920, height: 1080), rightDisplay = CGRect(x: 0, y: 0, width: 1440, height: 900)
 let placement = WindowPlacement(frame: mainFrame, display: 11, screen: leftDisplay)
 let data = try! JSONEncoder().encode(placement)
