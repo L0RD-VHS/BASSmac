@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>
-	<string>17</string>
+	<string>18</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.6.8</string>
+	<string>0.6.9</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>LSApplicationCategoryType</key>
@@ -46,6 +46,7 @@
 				<string>it</string>
 				<string>s3m</string>
 				<string>mod</string>
+				<string>fst</string>
 				<string>mtm</string>
 				<string>umx</string>
 				<string>mo3</string>

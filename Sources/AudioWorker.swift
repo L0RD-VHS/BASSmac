@@ -39,22 +39,23 @@ final class AudioWorker {
         let choices = configured.isEmpty ? ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] : [configured]
         return choices.first { MachO.executableHasARM64($0) }
     }
-    // WMA has no native BASS add-on for macOS. Decode on demand to PCM in a
-    // temporary CAF, retaining the original playlist URL. No shell is invoked.
-    private func convertWMA(_ url: URL, tool: String, token: UInt32) -> URL? {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("BASSmac-WMA-\(UUID().uuidString)", isDirectory: true)
+    // WMA has no native BASS add-on for macOS; FST content can exceed BASS's
+    // module support. Decode on demand to PCM in a temporary CAF, retaining
+    // the original playlist URL. No shell is invoked.
+    private func convertFallback(_ url: URL, tool: String, token: UInt32) -> URL? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("BASSmac-decoder-\(UUID().uuidString)", isDirectory: true)
         let dest = folder.appendingPathComponent("decoded.caf")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             let p = Process(); p.executableURL = URL(fileURLWithPath: tool)
-            p.arguments = ["-nostdin", "-v", "error", "-i", url.path, "-map", "0:a:0", "-vn", "-c:a", "pcm_f32le", "-f", "caf", dest.path]
+            p.arguments = ["-nostdin", "-v", "error"] + (url.pathExtension.lowercased() == "fst" ? ["-f", "libopenmpt"] : []) + ["-i", url.path, "-map", "0:a:0", "-vn", "-c:a", "pcm_f32le", "-f", "caf", dest.path]
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
             try p.run()
             while p.isRunning && wanted(token) { Thread.sleep(forTimeInterval: 0.1) }
             if p.isRunning { p.terminate() }
             p.waitUntilExit()
             if p.terminationStatus == 0 && wanted(token) { return dest }
-        } catch { NSLog("WMA decoder: %@", String(describing: error)) }
+        } catch { NSLog("Fallback decoder: %@", String(describing: error)) }
         try? FileManager.default.removeItem(at: folder); return nil
     }
     func open(_ url: URL, token: UInt32, volume: Double, effects: EffectsPreferences, preferences: AdvancedPreferences, resume: Double = 0, completion: @escaping (AudioOpenResult) -> Void) {
@@ -70,14 +71,15 @@ final class AudioWorker {
             let cache = remoteMount ? preferences.networkDiskCacheMB : 0
             var ok = source.withCString { np_open($0, token, Int32(cache), Int32(preferences.networkCacheRateMB)) }
             var detail = "BASS error \(np_error())"
-            if !ok, url.isFileURL, url.pathExtension.lowercased() == "wma" {
+            if !ok, url.isFileURL, ["wma", "fst"].contains(url.pathExtension.lowercased()) {
+                let format = url.pathExtension.uppercased()
                 if let tool = Self.findFFmpeg(preferences.ffmpegPath) {
-                    if let file = convertWMA(url, tool: tool, token: token) {
+                    if let file = convertFallback(url, tool: tool, token: token) {
                         converted = file
                         ok = file.path.withCString { np_open($0, token, 0, 0) }
-                        detail = "Native WMA conversion or playback failed (BASS error \(np_error()))."
-                    } else { detail = "FFmpeg could not decode this WMA file." }
-                } else { detail = "WMA needs an ARM64 FFmpeg executable. Set its path under Settings → Add-ons." }
+                        detail = "\(format) conversion or playback failed (BASS error \(np_error()))."
+                    } else { detail = "FFmpeg could not decode this \(format) file. FST fallback requires libopenmpt." }
+                } else { detail = "\(format) fallback needs an ARM64 FFmpeg executable (with libopenmpt for FST). Set its path under Settings → Add-ons." }
             }
             guard wanted(token) else { clean(); return }
             var result: AudioOpenResult

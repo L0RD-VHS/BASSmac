@@ -11,11 +11,11 @@ struct AudioPreferences: Codable, Equatable {
     var ramping = 1 // off, normal, sensitive
     var amplification = 50
     var separation = 50
-    var stopBack = false
+    var stopBack = true
     var refreshHz = 1
     static let key = "audioPreferencesV04"
     static func load(_ defaults: UserDefaults) -> Self {
-        guard let data = defaults.data(forKey: key), let p = try? JSONDecoder().decode(Self.self, from: data), p.valid else { return Self() }; return p
+        guard let data = defaults.data(forKey: key), let p = try? JSONDecoder().decode(Self.self, from: data), p.valid else { return Self() }; var updated = p; updated.stopBack = true; return updated
     }
     func save(_ defaults: UserDefaults) { if valid, let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) } }
     var valid: Bool {

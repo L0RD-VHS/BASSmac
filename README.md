@@ -1,6 +1,27 @@
-# BASSmac 0.6.8
+# BASSmac 0.6.9
 
 An experimental lightweight ARM64 macOS audio player inspired by XMPlay, built with Swift, AppKit, C and the BASS audio SDK. No Wine, Rosetta, Electron or skin engine. Minimum deployment target: macOS 12. This release has not yet been compiled or run with the macOS SDK.
+
+## 0.6.9 Playlist and window refinements
+
+- Recognizes `.fst` tracker files (including multichannel MOD files with this extension). BASS probes their actual content; if it rejects a file, an already configured native ARM64 FFmpeg with the `libopenmpt` demuxer can decode it to temporary PCM. No Windows plugin or new mandatory runtime is bundled. Fallback conversion may take time and its duration may not be known until playback. FST files are not guaranteed compatible merely because of their extension. If needed, install FFmpeg via `brew install ffmpeg` and verify `ffmpeg -demuxers | grep libopenmpt`.
+- Tracker playback and its duration scan use `BASS_MUSIC_STOPBACK`; channel looping is explicitly disabled. This handles backward-jump loops, but may shorten modules that intentionally jump backwards in their arrangements. Queue-level Repeat Playlist is independent. With repeat disabled, sequential and shuffled playback stop at queue exhaustion and select the first row; the next Play starts it at zero. Shuffle visits distinct rows once per cycle; queue edits or explicitly starting a track start a fresh cycle.
+- Cmd+A selects every track in the visible playlist. Each row has a fixed, right-aligned length column. `…` means pending, `—` means unavailable. Existing asynchronous metadata scanning is reused. A small legacy scrollbar stays visible rather than using fading overlay indicators.
+- Detached playlist windows snap to any player edge when within 14 pt and overlapping by at least 32 pt. Drag either window to move the attached group; hold Option while dragging to separate them. Attachment and both window positions persist across launches. The main window keeps its top-left anchor when expanding/collapsing the embedded playlist, with native window-size animation (Reduce Motion disables it).
+- Window restoration records the display ID and display-relative top-left alongside absolute coordinates. Close captures geometry before AppKit can reposition the closing window. If the original monitor is missing, the window returns to a usable visible location; actual multiple-display Spaces behaviour requires macOS testing.
+- Seek thumb interpolates at up to 30 Hz using the last confirmed position and monotonic clock. No extra BASS calls, no animation while seeking, paused, stalled, stopped, hidden, or Reduce Motion is on. Extrapolation is bounded to just over one foreground polling period. Confirmed audio position remains authoritative for bookmarks.
+
+### Publish a release and update GitHub Pages
+
+The included `docs/` folder is the website from the previous release, updated with version and release notes. The original source-download link is kept local to the site, so the website works even for pre-releases. Use one GitHub clone with `main` and Pages configured to **Deploy from a branch → main → /docs**.
+
+1. Install GitHub CLI once: `brew install gh`, then `gh auth login` and `gh auth setup-git` if needed. Clone your existing BASSmac repository if you have not already done so. Copy the new source files into the root of that clone; retain `.git`, any custom website configuration/CNAME and your local build cache. Do not copy SDK binaries into Git.
+2. For each new release set `CFBundleShortVersionString` and increment `CFBundleVersion` in `Info.plist`. Edit `RELEASE_NOTES.md` (title, one summary paragraph, then details).
+3. Run `./release.sh --prepare` to regenerate the source ZIP and `docs/index.html` / local download, with no network or Git changes. The ZIP excludes SDKs, fonts, compiled apps, cache files and nested release ZIPs.
+4. On your Apple Silicon Mac, run `./release.sh --publish` to test, build, regenerate the website and package, commit the source/site changes, push `main`, and publish a GitHub pre-release. It refuses to overwrite an existing version or push over remote changes. This explicit command performs remote writes using your existing authenticated GitHub CLI; no token is stored in the repository. Existing Pages deployment picks up the pushed docs automatically.
+5. Optionally add `--binary` to include a locally signed ARM64 app ZIP after confirming your redistribution rights for BASS and the bundled add-ons. This is not an Apple-notarized build; do not present it as such. The source remains available directly from the website. `./release.sh --prepare --binary` builds locally without pushing.
+
+If a publish fails after pushing `main`, inspect the remote release/tag and fix the error. If no tag or release exists, rerun the same command. If a tag exists, do not delete or overwrite it blindly; finish creating the matching release manually or bump the version. Website styling and `docs/config.js` remain unchanged during release preparation. The script does not change your personal GitHub Pages redirect or repository settings.
 
 ## 0.6.8 Playback resume, rotary volume and Touch Bar scrubber
 

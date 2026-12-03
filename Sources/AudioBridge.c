@@ -16,7 +16,7 @@ static bool music = false;
 static bool initialized = false;
 static bool end_sync = false;
 static int module_rate = 0, interpolation = 1, ramping = 1, amplification = 50, separation = 50;
-static bool stop_back = false, asynchronous_files = true;
+static bool asynchronous_files = true;
 static HFX effects[14] = {0};
 static NetworkCache *file_cache = NULL;
 static void (*end_callback)(uint32_t) = NULL;
@@ -28,7 +28,7 @@ static void CALLBACK ended(HSYNC sync, DWORD ch, DWORD data, void *user) {
 }
 bool np_config(int buffer, int period, int threads, int device_period, int src, int rate, int interp, int ramp, int amp, int sep, bool stop) {
     if (initialized) return false;
-    module_rate = rate; interpolation = interp; ramping = ramp; amplification = amp; separation = sep; stop_back = stop;
+    module_rate = rate; interpolation = interp; ramping = ramp; amplification = amp; separation = sep; (void)stop; /* Tracker modules always play through once. */
     bool ok = true;
     if (!BASS_SetConfig(BASS_CONFIG_BUFFER, buffer)) ok = false;
     if (!BASS_SetConfig(BASS_CONFIG_UPDATEPERIOD, period)) ok = false;
@@ -111,7 +111,7 @@ bool np_read_metadata(const char *path, uint32_t device, char *artist, size_t ar
     /* Tracker byte length is available only with a prescan. This runs on the
        existing background metadata worker, never on the AppKit thread. */
     DWORD flags = BASS_MUSIC_DECODE | (duration ? BASS_MUSIC_PRESCAN : 0);
-    if (stop_back) flags |= BASS_MUSIC_STOPBACK;
+    flags |= BASS_MUSIC_STOPBACK;
     decoder = BASS_MusicLoad(0, path, 0, 0, flags, module_rate == 0 ? 1 : module_rate);
     if (!decoder) return false;
     copy_tag(artist, artist_capacity, BASS_ChannelGetTags(decoder, BASS_TAG_MUSIC_AUTH));
@@ -160,7 +160,7 @@ bool np_open(const char *path, uint32_t token, int disk_cache_mb, int cache_rate
         if (interpolation == 2) flags |= BASS_MUSIC_SINCINTER;
         if (ramping == 1) flags |= BASS_MUSIC_RAMP;
         if (ramping == 2) flags |= BASS_MUSIC_RAMPS;
-        if (stop_back) flags |= BASS_MUSIC_STOPBACK;
+        flags |= BASS_MUSIC_STOPBACK;
         channel = BASS_MusicLoad(0, path, 0, 0, flags, module_rate == 0 ? 1 : module_rate);
         music = channel != 0;
         if (music) {
@@ -168,7 +168,11 @@ bool np_open(const char *path, uint32_t token, int disk_cache_mb, int cache_rate
             BASS_ChannelSetAttribute(channel, BASS_ATTRIB_MUSIC_PANSEP, (float)separation);
         }
     }
-    if (channel) end_sync = BASS_ChannelSetSync(channel, BASS_SYNC_END, 0, ended, (void *)(uintptr_t)token) != 0;
+    if (channel) {
+        /* Playlist repeat belongs to the queue, not the decoder. */
+        BASS_ChannelFlags(channel, music ? BASS_MUSIC_STOPBACK : 0, BASS_SAMPLE_LOOP | (music ? BASS_MUSIC_STOPBACK : 0));
+        end_sync = BASS_ChannelSetSync(channel, BASS_SYNC_END, 0, ended, (void *)(uintptr_t)token) != 0;
+    }
     return channel != 0;
 }
 bool np_play(void) { bool ok = channel && BASS_ChannelPlay(channel, 0); if (ok) nc_start(file_cache); return ok; }

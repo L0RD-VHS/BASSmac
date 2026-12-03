@@ -270,4 +270,56 @@ for width in [80.0,240,480,750] {
         check(abs(ControlPosition.scrubberFraction(ControlPosition.scrubberX(f, width: width), width: width) - f) < 0.00001, "Marker corresponds to seek position at width \(width), fraction \(f)")
     }
 }
+// v0.6.9: durations, finite queue cycles, seek projection and display geometry.
+check(MediaFiles.extensions.contains("fst"), "FST accepted by importer")
+var previousAudio = AudioPreferences(); previousAudio.stopBack = false; previousAudio.save(defaults)
+check(AudioPreferences.load(defaults).stopBack, "Existing settings migrate to single-pass module playback")
+var lengths = PlaylistDurationSummary(); lengths.replaceTracks([a,b,c,radio])
+check(lengths.rowDuration(for: a) == "…" && lengths.rowDuration(for: radio) == "—", "Pending and unknown row lengths distinguished")
+lengths.record(3671.9, for: a); lengths.record(245.9, for: b); lengths.record(-1, for: c)
+check(lengths.rowDuration(for: a) == "1:01:11" && lengths.rowDuration(for: b) == "4:05" && lengths.rowDuration(for: c) == "—", "Duration column supports hours and missing data")
+var cycle = PlaybackCycle()
+check(cycle.candidates(count: 4, current: 1, shuffle: false, repeatPlaylist: false) == [2,3], "Normal playback advances in row order")
+check(cycle.candidates(count: 4, current: 3, shuffle: false, repeatPlaylist: false).isEmpty, "Non-repeating queue ends at final row")
+check(cycle.candidates(count: 4, current: 3, shuffle: false, repeatPlaylist: true) == [0,1,2,3], "Explicit repeat restarts queue")
+for n in [1,2,8,100] {
+    cycle.reset(); cycle.mark(0); var row = 0
+    for _ in 1..<n {
+        let next = cycle.candidates(count: n, current: row, shuffle: true, repeatPlaylist: false)
+        check(!next.isEmpty && Set(next).isDisjoint(with: cycle.visited), "Shuffle excludes visited rows for queue size \(n)")
+        row = next[0]; cycle.mark(row)
+    }
+    check(cycle.visited.count == n && cycle.candidates(count: n, current: row, shuffle: true, repeatPlaylist: false).isEmpty, "Shuffle exhausts all \(n) rows")
+    check(!cycle.candidates(count: n, current: row, shuffle: true, repeatPlaylist: true).isEmpty, "Repeat can start a fresh shuffled cycle")
+}
+check(SeekProjection.fraction(position: 25, duration: 100, age: 0.5, maxAge: 1.25, playing: true) == 0.255, "Seek interpolates between samples")
+check(SeekProjection.fraction(position: 25, duration: 100, age: 10, maxAge: 1.25, playing: true) == 0.2625, "Stale snapshots do not extrapolate indefinitely")
+check(SeekProjection.fraction(position: 25, duration: 100, age: 10, maxAge: 1.25, playing: false) == 0.25, "Paused seek position does not move")
+check(SeekProjection.fraction(position: 99.9, duration: 100, age: 1, maxAge: 1.25, playing: true) == 1, "Seek projection clamps at end")
+let mainFrame = CGRect(x: -600, y: 120, width: 358, height: 110)
+let playlistSize = CGSize(width: 350, height: 290)
+let edges: [(PlaylistAttachment.Edge, CGRect)] = [
+    (.left, CGRect(x: mainFrame.minX-350-8, y: mainFrame.maxY-290, width: 350, height: 290)),
+    (.right, CGRect(x: mainFrame.maxX+8, y: mainFrame.maxY-290, width: 350, height: 290)),
+    (.top, CGRect(x: mainFrame.minX+5, y: mainFrame.maxY+8, width: 350, height: 290)),
+    (.bottom, CGRect(x: mainFrame.minX+5, y: mainFrame.minY-290-8, width: 350, height: 290))
+]
+for (edge, nearby) in edges {
+    let attachment = PlaylistAttachment.nearby(main: mainFrame, playlist: nearby)
+    check(attachment?.edge == edge, "Snap to \(edge.rawValue) edge")
+    let snapped = attachment!.playlistFrame(main: mainFrame, size: playlistSize)
+    check(attachment!.mainFrame(playlist: snapped, size: mainFrame.size) == mainFrame, "Attachment inverse preserves main placement for \(edge.rawValue)")
+    let moved = mainFrame.offsetBy(dx: 120, dy: -45)
+    check(attachment!.playlistFrame(main: moved, size: playlistSize) == snapped.offsetBy(dx: 120, dy: -45), "Attached window follows translation for \(edge.rawValue)")
+}
+check(PlaylistAttachment.nearby(main: mainFrame, playlist: CGRect(x: 800, y: 800, width: 350, height: 290)) == nil, "Faraway windows remain independent")
+let leftDisplay = CGRect(x: -1920, y: 0, width: 1920, height: 1080), rightDisplay = CGRect(x: 0, y: 0, width: 1440, height: 900)
+let placement = WindowPlacement(frame: mainFrame, display: 11, screen: leftDisplay)
+let data = try! JSONEncoder().encode(placement)
+let restored = try! JSONDecoder().decode(WindowPlacement.self, from: data)
+check(restored.restoredFrame(size: mainFrame.size, matchingScreen: leftDisplay, visibleScreens: [leftDisplay,rightDisplay]) == mainFrame, "Negative coordinate secondary display survives save and restore")
+let movedDisplay = leftDisplay.offsetBy(dx: 100, dy: 80)
+check(restored.restoredFrame(size: mainFrame.size, matchingScreen: movedDisplay, visibleScreens: [movedDisplay,rightDisplay]) == mainFrame.offsetBy(dx: 100, dy: 80), "Relative position restored on rearranged display")
+let missing = restored.restoredFrame(size: mainFrame.size, matchingScreen: nil, visibleScreens: [rightDisplay])!
+check(WindowPlacement.visible(missing, screens: [rightDisplay]), "Disconnected monitor falls back to usable placement")
 print("\(count) total checks passed.")

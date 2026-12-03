@@ -65,6 +65,12 @@ final class TrackingSlider: NSSlider {
 final class PlaylistTable: NSTableView {
     var dense = true
     var onDelete: ((IndexSet) -> Void)?
+    func fitTitleColumn(to width: CGFloat) {
+        guard tableColumns.count == 3 else { return }
+        let title = tableColumns[1]
+        let available = max(title.minWidth, width - tableColumns[0].width - tableColumns[2].width - 3 * intercellSpacing.width)
+        if abs(title.width - available) > 0.5 { title.width = available }
+    }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 51 || event.keyCode == 117 {
             if !selectedRowIndexes.isEmpty { onDelete?(selectedRowIndexes) }; return
@@ -122,7 +128,18 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     private var effectsPreferences = EffectsPreferences.load(.standard)
     private var activeAdvanced = AdvancedPreferences.load(.standard)
     private let audioWorker = AudioWorker()
-    private var audioState = AudioSnapshot()
+    private var audioState = AudioSnapshot() {
+        didSet { snapshotTime = ProcessInfo.processInfo.systemUptime }
+    }
+    private var snapshotTime = ProcessInfo.processInfo.systemUptime
+    private var seekAnimationTimer: Timer?
+    private var playbackCycle = PlaybackCycle()
+    private var attachment: PlaylistAttachment? = {
+        guard let data = UserDefaults.standard.data(forKey: "playlistAttachmentV069") else { return nil }
+        return try? JSONDecoder().decode(PlaylistAttachment.self, from: data)
+    }()
+    private var arrangingWindows = false
+    private var closingMainWindow = false
     private var opening = false
     private var pollInFlight = false
     private var seeking = false
@@ -252,17 +269,25 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         reloadPlaylists()
         rebuildPlayer()
         playerWindow.center()
-        // Restore position only; normal dimensions are saved independently of mini mode.
-        let savedOrigin = prefs.string(forKey: "playerTopLeft")
-        if let savedOrigin = savedOrigin {
-            playerWindow.setFrameTopLeftPoint(NSPointFromString(savedOrigin))
-            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersection(playerWindow.frame).width >= 100 && $0.visibleFrame.intersection(playerWindow.frame).height >= 40 }) { playerWindow.center() }
+        restorePlacement(playerWindow, key: "playerPlacementV069", legacy: "playerTopLeft", restoreSize: false)
+        playlistWindow.center()
+        restorePlacement(playlistWindow, key: "playlistPlacementV069", legacy: nil, restoreSize: true)
+        if playlistDetached {
+            alignAttachedPlaylist()
+            playlistWindow.orderFront(nil)
         }
         playerWindow.makeKeyAndOrderFront(nil)
+        // Ordering a window can make AppKit relocate it to the active Space.
+        // Reapply once after ordering, before enabling persistence callbacks.
+        restorePlacement(playerWindow, key: "playerPlacementV069", legacy: "playerTopLeft", restoreSize: false)
+        if playlistDetached {
+            if attachment == nil { restorePlacement(playlistWindow, key: "playlistPlacementV069", legacy: nil, restoreSize: true) }
+            alignAttachedPlaylist()
+        }
         NSApp.activate(ignoringOtherApps: true)
         NotificationCenter.default.addObserver(self, selector: #selector(systemColorsChanged(_:)), name: NSColor.systemColorsDidChangeNotification, object: nil)
         launched = true; saveWindowState(); syncRefreshTimer()
-        if playlistDetached { playlistWindow.orderFront(nil); playerWindow.makeKeyAndOrderFront(nil); updateWindowButtons() }
+        if playlistDetached { updateWindowButtons() }
         if let row = index, tracks.indices.contains(row) { table.scrollRowToVisible(row); embeddedTable?.scrollRowToVisible(row) }
         if !pendingFiles.isEmpty { let files = pendingFiles; pendingFiles.removeAll(); add(files) }
         if !ready { alert("Audio initialization failed", "BASS error \(np_error()). Check the default audio output and the bundled library.") }
@@ -273,14 +298,14 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         visualizer?.setMode(.flat)
         systemNowPlaying?.shutdown()
-        timer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; saveWindowState()
+        timer?.invalidate(); seekAnimationTimer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; saveWindowState()
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }; np_hotkeys_shutdown(); np_set_end_callback(nil)
         persistPlaylist()
         terminating = true; metadataQueue.cancelAllOperations()
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminatingAudio { return .terminateLater }
-        terminatingAudio = true; terminating = true; timer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; saveWindowState(); persistPlaylist()
+        terminatingAudio = true; terminating = true; timer?.invalidate(); seekAnimationTimer?.invalidate(); pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; saveWindowState(); persistPlaylist()
         let checkpointToken: UInt32? = loaded ? generation : nil
         metadataQueue.cancelAllOperations(); generation &+= 1; systemNowPlaying?.shutdown()
         let finish: () -> Void = { [weak self] in
@@ -305,9 +330,15 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         if launched { add(files) } else { pendingFiles.append(contentsOf: files) }
         sender.reply(toOpenOrPrint: .success)
     }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // Capture the real position before AppKit closes or moves the window.
+        saveWindowState()
+        if sender === playerWindow { closingMainWindow = true }
+        return true
+    }
     func windowWillClose(_ notification: Notification) {
         if let w = notification.object as? NSWindow {
-            if w === playerWindow { saveWindowState(); NSApp.terminate(nil) }
+            if w === playerWindow { closingMainWindow = true; NSApp.terminate(nil) }
             else if w === playlistWindow && !terminating { setPlaylistDetached(false, closing: true) }
         }
     }
@@ -317,15 +348,76 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         normalWidth = Double(size.width); normalHeight = Double(size.height)
         prefs.set(normalWidth, forKey: "normalWidth"); prefs.set(normalHeight, forKey: "normalHeight")
     }
-    private func saveWindowState() {
-        guard launched, !rebuilding, let w = playerWindow else { return }
-        saveNormalDimensions()
-        prefs.set(compact, forKey: "mini"); prefs.set(playlistExpanded, forKey: "playlistExpanded"); prefs.set(playlistDetached, forKey: "separatePlaylistVisible")
-        prefs.set(NSStringFromPoint(NSPoint(x: w.frame.minX, y: w.frame.maxY)), forKey: "playerTopLeft")
+    private func displayID(_ screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
-    func windowDidMove(_ notification: Notification) { if notification.object as? NSWindow === playerWindow { saveWindowState() } }
+    private func savePlacement(_ window: NSWindow, key: String) {
+        guard window.isVisible, !window.isMiniaturized,
+              WindowPlacement.visible(window.frame, screens: NSScreen.screens.map(\.visibleFrame)) else { return }
+        let screen = window.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(window.frame) })
+        let placement = WindowPlacement(frame: window.frame, display: screen.flatMap { displayID($0) }, screen: screen?.frame)
+        if let data = try? JSONEncoder().encode(placement) { prefs.set(data, forKey: key) }
+        if window === playerWindow { prefs.set(NSStringFromPoint(placement.topLeft), forKey: "playerTopLeft") }
+    }
+    private func restorePlacement(_ window: NSWindow, key: String, legacy: String?, restoreSize: Bool) {
+        let screens = NSScreen.screens
+        if let data = prefs.data(forKey: key), let placement = try? JSONDecoder().decode(WindowPlacement.self, from: data) {
+            let matching = screens.first { placement.display != nil && displayID($0) == placement.display }
+            let size = restoreSize ? NSSize(width: max(window.minSize.width, min(placement.size.width, 10000)), height: max(window.minSize.height, min(placement.size.height, 10000))) : window.frame.size
+            if let frame = placement.restoredFrame(size: size, matchingScreen: matching?.frame, visibleScreens: screens.map(\.visibleFrame)) {
+                window.setFrame(frame, display: true); return
+            }
+        }
+        if let key = legacy, let value = prefs.string(forKey: key) {
+            let top = NSPointFromString(value)
+            let frame = NSRect(x: top.x, y: top.y-window.frame.height, width: window.frame.width, height: window.frame.height)
+            if WindowPlacement.visible(frame, screens: screens.map(\.visibleFrame)) { window.setFrame(frame, display: true) }
+        }
+    }
+    private func saveWindowState() {
+        guard launched, !rebuilding, !arrangingWindows, !closingMainWindow, let w = playerWindow else { return }
+        if w.isVisible && !w.isMiniaturized { saveNormalDimensions() }
+        prefs.set(compact, forKey: "mini"); prefs.set(playlistExpanded, forKey: "playlistExpanded"); prefs.set(playlistDetached, forKey: "separatePlaylistVisible")
+        savePlacement(w, key: "playerPlacementV069")
+        if playlistDetached { savePlacement(playlistWindow, key: "playlistPlacementV069") }
+        if let a = attachment, let data = try? JSONEncoder().encode(a) { prefs.set(data, forKey: "playlistAttachmentV069") }
+        else { prefs.removeObject(forKey: "playlistAttachmentV069") }
+    }
+    private func alignAttachedPlaylist() {
+        guard playlistDetached, let a = attachment, let main = playerWindow, let list = playlistWindow, !arrangingWindows else { return }
+        let frame = a.playlistFrame(main: main.frame, size: list.frame.size)
+        guard frame != list.frame else { return }
+        // Never restore a snapped window onto a disconnected monitor.
+        guard WindowPlacement.visible(frame, screens: NSScreen.screens.map(\.visibleFrame)) else { attachment = nil; return }
+        arrangingWindows = true; defer { arrangingWindows = false }
+        list.setFrame(frame, display: true)
+    }
+    func windowDidMove(_ notification: Notification) {
+        guard launched, !rebuilding, !arrangingWindows, !terminating,
+              let w = notification.object as? NSWindow, w === playerWindow || w === playlistWindow else { return }
+        if playlistDetached, playerWindow.isVisible, playlistWindow.isVisible {
+            let option = NSEvent.modifierFlags.contains(.option)
+            let dragging = NSApp.currentEvent?.type == .leftMouseDragged || NSEvent.pressedMouseButtons & 1 != 0
+            if option && dragging { attachment = nil }
+            else if let a = attachment {
+                if w === playerWindow { alignAttachedPlaylist() }
+                else if dragging {
+                    let frame = a.mainFrame(playlist: playlistWindow.frame, size: playerWindow.frame.size)
+                    if WindowPlacement.visible(frame, screens: NSScreen.screens.map(\.visibleFrame)) {
+                        arrangingWindows = true; playerWindow.setFrame(frame, display: true); arrangingWindows = false
+                    } else { attachment = nil }
+                } else { alignAttachedPlaylist() }
+            } else if dragging {
+                attachment = PlaylistAttachment.nearby(main: playerWindow.frame, playlist: playlistWindow.frame)
+                alignAttachedPlaylist()
+            }
+        }
+        saveWindowState()
+    }
     func windowDidResize(_ notification: Notification) {
-        guard !rebuilding, notification.object as? NSWindow === playerWindow,
+        guard !rebuilding, !arrangingWindows else { return }
+        if notification.object as? NSWindow === playlistWindow { alignAttachedPlaylist(); return }
+        guard notification.object as? NSWindow === playerWindow,
               let size = playerWindow?.contentView?.bounds.size, seekSlider != nil else { return }
         // Extend the seek and title fields while keeping the clock and knob
         // anchored at the right edge.
@@ -333,8 +425,9 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             let f = layout.resizedFrame(key, width: Double(size.width), height: Double(size.height))
             view?.frame = NSRect(x: f.x, y: f.y, width: f.w, height: f.h)
         }
+        alignAttachedPlaylist()
     }
-    func windowDidEndLiveResize(_ notification: Notification) { if notification.object as? NSWindow === playerWindow { saveWindowState() } }
+    func windowDidEndLiveResize(_ notification: Notification) { alignAttachedPlaylist(); saveWindowState() }
     func windowDidChangeOcclusionState(_ notification: Notification) { if notification.object as? NSWindow === playerWindow { syncRefreshTimer() } }
     func windowDidMiniaturize(_ notification: Notification) { syncRefreshTimer() }
     func windowDidDeminiaturize(_ notification: Notification) { syncRefreshTimer(); refresh() }
@@ -393,6 +486,10 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         if settingsPanel?.capture(event) == true { return nil }
         guard !settingsFocused, let window = NSApp.keyWindow, window === playerWindow || window === playlistWindow, !(window.firstResponder is NSTextView) else { return event }
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "a", let list = activePlaylist {
+            window.makeFirstResponder(list); list.selectAll(nil); return nil
+        }
         let key = PlaybackShortcut(event: event)
         guard let action = PlaybackAction.allCases.first(where: { shortcuts.bindings[$0]?.matches(key) == true }) else { return event }
         if globalRegistered.contains(action) { return nil } // Carbon handles the registered key.
@@ -429,11 +526,25 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: description) else { return nil }
         return image.withSymbolConfiguration(.init(pointSize: 11, weight: .medium)) ?? image
     }
-    private func rebuildPlayer() {
-        rebuilding = true; defer { rebuilding = false; syncRefreshTimer() }
+    private func rebuildPlayer(animateDrawer: Bool = false) {
+        rebuilding = true; defer { rebuilding = false; alignAttachedPlaylist(); syncRefreshTimer() }
         let width = compact ? layout.width : normalWidth
         let height = expandedNormal ? normalHeight : layout.visibleHeight(playlistExpanded: false)
         let topLeft = NSPoint(x: playerWindow.frame.minX, y: playerWindow.frame.maxY)
+        let oldSize = playerWindow.contentView?.bounds.size ?? .zero
+        let drawer = animateDrawer && launched && playerVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && abs(oldSize.width - width) < 1 && abs(oldSize.height - height) > 1
+        let openingDrawer = drawer && height > oldSize.height
+        func targetFrame() -> NSRect {
+            let size = playerWindow.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: height)).size
+            return NSRect(x: topLeft.x, y: topLeft.y-size.height, width: size.width, height: size.height)
+        }
+        if drawer && !openingDrawer {
+            // Keep the existing rows and footer fixed while the window rolls up.
+            base.wantsLayer = true; base.layer?.masksToBounds = true
+            for child in base.subviews { child.autoresizingMask.remove([.height, .minYMargin]) }
+            playerWindow.contentMinSize = NSSize(width: 1, height: 1)
+            playerWindow.setFrame(targetFrame(), display: true, animate: true)
+        }
         embeddedTable = nil; embeddedModeButtons = nil; settingsButton = nil; playlistButton = nil; previousPlaying = nil
         pauseBlinkTimer?.invalidate(); pauseBlinkTimer = nil; playTintMode = nil
         playerWindow.appearance = nil
@@ -441,9 +552,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         playerWindow.contentMinSize = NSSize(width: 1, height: 1)
         playerWindow.contentMaxSize = NSSize(width: 10000, height: 10000)
         if expandedNormal { playerWindow.styleMask.insert(.resizable) } else { playerWindow.styleMask.remove(.resizable) }
-        playerWindow.setContentSize(NSSize(width: width, height: height))
-        playerWindow.contentMinSize = expandedNormal ? NSSize(width: 358, height: 150) : NSSize(width: width, height: height)
-        playerWindow.contentMaxSize = expandedNormal ? NSSize(width: 10000, height: 10000) : NSSize(width: width, height: height)
+        if !openingDrawer { playerWindow.setContentSize(NSSize(width: width, height: height)) }
         base = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: height)); base.owner = self; base.autoresizingMask = [.width, .height]
         base.registerForDraggedTypes([.fileURL])
         func rect(_ key: String) -> NSRect {
@@ -498,7 +607,19 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             fit(scroll, "playlistBody"); base.addSubview(scroll); embeddedModeButtons = addPlaylistFooter(to: base, flipped: true); embeddedTable = list; list.reloadData()
             if let row = index, tracks.indices.contains(row) { list.scrollRowToVisible(row) }
         }
-        playerWindow.contentView = base; playerWindow.setFrameTopLeftPoint(topLeft)
+        if openingDrawer {
+            // Populate transport and titles before revealing the new drawer.
+            updatePlaylistSummaryLabels(); applyAccent(); refresh()
+            base.wantsLayer = true; base.layer?.masksToBounds = true
+            let masks = base.subviews.map { ($0, $0.autoresizingMask) }
+            for (child, _) in masks { child.autoresizingMask.remove([.height, .minYMargin]) }
+            playerWindow.contentView = base
+            base.frame.size = oldSize
+            playerWindow.setFrame(targetFrame(), display: true, animate: true)
+            for (child, mask) in masks { child.autoresizingMask = mask }
+        } else { playerWindow.contentView = base; playerWindow.setFrameTopLeftPoint(topLeft) }
+        playerWindow.contentMinSize = expandedNormal ? NSSize(width: 358, height: 150) : NSSize(width: width, height: height)
+        playerWindow.contentMaxSize = expandedNormal ? NSSize(width: 10000, height: 10000) : NSSize(width: width, height: height)
         updatePlaylistSummaryLabels(); applyAccent(); updateWindowButtons(); refresh()
     }
     private func addPlaylistFooter(to container: NSView, flipped: Bool) -> PlaylistModeButtons {
@@ -533,8 +654,9 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     }
     private func makePlaylistView(frame: NSRect, dense: Bool) -> (NSScrollView, NSTableView) {
         let scroll = PlaylistScrollView(frame: frame); scroll.owner = self; scroll.registerForDraggedTypes([.fileURL])
-        scroll.autoresizingMask = [.width, .height]; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay; scroll.verticalScroller?.controlSize = .small
+        scroll.autoresizingMask = [.width, .height]; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = false
+        // Legacy style reserves a stable, narrow scroller gutter; overlay scrollers fade by design.
+        scroll.scrollerStyle = .legacy; scroll.verticalScroller?.controlSize = .small
         // Clip the table, row highlights and scroller to one native rounded
         // surface. No bitmap border or hard-coded light/dark palette.
         scroll.borderType = .noBorder; scroll.wantsLayer = true
@@ -546,9 +668,10 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         number.title = "#"; number.minWidth = 24; number.maxWidth = 160
         number.width = CGFloat(PlayerLayout.numberColumnWidth(trackCount: tracks.count)); number.resizingMask = []
         list.addTableColumn(number)
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("track")); column.title = "Track"; column.minWidth = 50; column.width = max(50, frame.width - number.width - 12); column.resizingMask = .autoresizingMask; list.addTableColumn(column)
-        list.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle; list.allowsColumnReordering = false; list.allowsColumnResizing = false
-        list.headerView = nil; list.rowHeight = dense ? 18 : 22; list.intercellSpacing = NSSize(width: 2, height: 1); list.usesAlternatingRowBackgroundColors = true; list.style = .plain; list.delegate = self; list.dataSource = self; list.target = self; list.doubleAction = #selector(chooseTrack(_:)); list.allowsMultipleSelection = true; scroll.documentView = list; list.sizeLastColumnToFit(); return (scroll, list)
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("track")); column.title = "Track"; column.minWidth = 50; column.width = max(50, frame.width - number.width - 84); column.resizingMask = .autoresizingMask; list.addTableColumn(column)
+        let length = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("duration")); length.title = "Length"; length.minWidth = 66; length.maxWidth = 66; length.width = 66; length.resizingMask = []; list.addTableColumn(length)
+        list.columnAutoresizingStyle = .sequentialColumnAutoresizingStyle; list.allowsColumnReordering = false; list.allowsColumnResizing = false
+        list.headerView = nil; list.rowHeight = dense ? 18 : 22; list.intercellSpacing = NSSize(width: 2, height: 1); list.usesAlternatingRowBackgroundColors = true; list.style = .plain; list.delegate = self; list.dataSource = self; list.target = self; list.doubleAction = #selector(chooseTrack(_:)); list.allowsMultipleSelection = true; list.autoresizingMask = [.width]; list.frame = NSRect(origin: .zero, size: scroll.contentSize); scroll.documentView = list; list.fitTitleColumn(to: scroll.contentSize.width); return (scroll, list)
     }
     private func makePlaylistWindow() {
         playlistWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 270), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
@@ -560,6 +683,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     private func reloadPlaylists(selection: IndexSet? = nil) {
         if summaryRevision != playlistRevision {
             summaryRevision = playlistRevision
+            playbackCycle.reset(current: loaded || opening ? index : nil)
             playlistSummary.replaceTracks(tracks)
             var seen = Set<URL>()
             durationScan = tracks.filter { $0.isFileURL && seen.insert($0).inserted }
@@ -569,7 +693,8 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         for list in [table as NSTableView?, embeddedTable].compactMap({ $0 }) {
             let width = CGFloat(PlayerLayout.numberColumnWidth(trackCount: tracks.count))
             if list.tableColumns.first?.width != width {
-                list.tableColumns.first?.width = width; list.sizeLastColumnToFit()
+                list.tableColumns.first?.width = width
+                if let viewport = list.enclosingScrollView?.contentSize.width { (list as? PlaylistTable)?.fitTitleColumn(to: viewport) }
             }
             list.reloadData(); if let selection = selection { list.selectRowIndexes(selection, byExtendingSelection: false) }
             list.enumerateAvailableRowViews { view, row in
@@ -598,9 +723,11 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             return
         }
     }
+    private var activePlaylist: NSTableView? {
+        NSApp.keyWindow === playlistWindow ? table : (embeddedTable ?? (playlistWindow.isVisible ? table : nil))
+    }
     @objc private func removeSelected() {
-        let list = NSApp.keyWindow === playlistWindow ? table : (embeddedTable ?? (playlistWindow.isVisible ? table : nil))
-        if let list = list { remove(list.selectedRowIndexes) }
+        if let list = activePlaylist { remove(list.selectedRowIndexes) }
     }
     private func remove(_ rows: IndexSet) {
         guard !rows.isEmpty, !tracks.isEmpty else { return }
@@ -649,7 +776,8 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let isNumber = tableColumn?.identifier.rawValue == "number"
-        let identifier = NSUserInterfaceItemIdentifier(isNumber ? "NumberCell" : "TrackCell")
+        let isDuration = tableColumn?.identifier.rawValue == "duration"
+        let identifier = NSUserInterfaceItemIdentifier(isNumber ? "NumberCell" : isDuration ? "DurationCell" : "TrackCell")
         let cell = (tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView) ?? NSTableCellView()
         if cell.textField == nil {
             let label = NSTextField(labelWithString: ""); label.lineBreakMode = .byTruncatingTail
@@ -657,10 +785,11 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             NSLayoutConstraint.activate([label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4), label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4), label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)])
         }
         let size: CGFloat = (tableView as? PlaylistTable)?.dense == true ? 11 : 12
-        cell.textField?.alignment = isNumber ? .right : .left
-        cell.textField?.font = isNumber ? .monospacedDigitSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
-        cell.textField?.stringValue = isNumber ? "\(row + 1)." : displayName(tracks[row])
-        cell.textField?.toolTip = isNumber ? nil : displayName(tracks[row])
+        cell.textField?.alignment = isNumber || isDuration ? .right : .left
+        cell.textField?.font = isNumber || isDuration ? .monospacedDigitSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+        cell.textField?.textColor = isDuration ? .secondaryLabelColor : .labelColor
+        cell.textField?.stringValue = isNumber ? "\(row + 1)." : isDuration ? playlistSummary.rowDuration(for: tracks[row]) : displayName(tracks[row])
+        cell.textField?.toolTip = isNumber || isDuration ? nil : displayName(tracks[row])
         if !isNumber { requestMetadata(tracks[row]) }
         return cell
     }
@@ -723,6 +852,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         }
         if durationProbe == url { durationProbe = nil }
         updatePlaylistSummaryLabels()
+        updateDurationCells(url)
         defer { scheduleDurationProbe() }
         let previousName = displayName(url); metadataCache[url] = result
         let name = displayName(url)
@@ -737,6 +867,16 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         }
         if let row = index, tracks.indices.contains(row), tracks[row] == url, statusText == previousName {
             statusText = name; refresh()
+        }
+    }
+    private func updateDurationCells(_ url: URL) {
+        let durationText = playlistSummary.rowDuration(for: url)
+        for list in [table as NSTableView?, embeddedTable].compactMap({ $0 }) {
+            list.enumerateAvailableRowViews { _, row in
+                guard self.tracks.indices.contains(row), self.tracks[row] == url,
+                      let cell = list.view(atColumn: 2, row: row, makeIfNecessary: false) as? NSTableCellView else { return }
+                cell.textField?.stringValue = durationText
+            }
         }
     }
     private func resetMetadata() {
@@ -806,7 +946,9 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         saveResume(force: force)
     }
     @objc private func clearPlaylist() { stop(); resetMetadata(); tracks.removeAll(); playlistRevision &+= 1; index = nil; statusText = "No track selected"; persistPlaylist(); reloadPlaylists(); refresh() }
-    private func start(_ row: Int, showError: Bool = true, resume: Double = 0) { startCandidates([row], showError: showError, resume: resume) }
+    private func start(_ row: Int, showError: Bool = true, resume: Double = 0) {
+        playbackCycle.reset(); startCandidates([row], showError: showError, resume: resume)
+    }
     private func startCandidates(_ candidates: [Int], showError: Bool, resume: Double = 0) {
         guard ready, !terminating, let row = candidates.first, tracks.indices.contains(row) else { return }
         timer?.invalidate(); timer = nil; generation &+= 1; loaded = false; opening = true; seeking = false; pendingSeek = nil; pollInFlight = false
@@ -816,7 +958,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         saveResume(force: true)
         let url = tracks[row], token = generation, revision = playlistRevision
         statusText = "Opening: " + displayName(url); requestMetadata(url, priority: true)
-        reloadPlaylists(); refresh()
+        reloadPlaylists(); playbackCycle.mark(row); refresh()
         audioWorker.open(url, token: token, volume: volume, effects: effectsPreferences, preferences: activeAdvanced, resume: resume) { [weak self] result in
             guard let self = self, !self.terminating, self.generation == token else { return }
             self.opening = false
@@ -834,7 +976,8 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             } else if !showError && candidates.count > 1 && self.playlistRevision == revision {
                 self.startCandidates(Array(candidates.dropFirst()), showError: false)
             } else {
-                self.statusText = showError ? "Cannot play: " + self.displayName(url) : "No playable remaining tracks"
+                if !showError { self.finishPlaylist(); return }
+                self.statusText = "Cannot play: " + self.displayName(url)
                 self.reloadPlaylists(); self.refresh()
                 if showError { self.alert("Cannot play track", "\(url.isFileURL ? url.path : url.absoluteString)\n\(result.error ?? "Unknown audio error")") }
             }
@@ -897,8 +1040,8 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     }
     private var playerVisible: Bool { playerWindow?.isVisible == true && playerWindow?.isMiniaturized == false && playerWindow?.occlusionState.contains(.visible) == true && !NSApp.isHidden }
     @objc private func displayAccessibilityChanged(_ notification: Notification) {
-        if Thread.isMainThread { syncVisualizer(); syncPlayTint() }
-        else { DispatchQueue.main.async { [weak self] in self?.syncVisualizer(); self?.syncPlayTint() } }
+        if Thread.isMainThread { syncVisualizer(); syncPlayTint(); syncSeekAnimation() }
+        else { DispatchQueue.main.async { [weak self] in self?.syncVisualizer(); self?.syncPlayTint(); self?.syncSeekAnimation() } }
     }
     private func syncVisualizer(state: Int? = nil) {
         let active = state ?? (loaded && !seeking ? audioState.state : 0)
@@ -953,7 +1096,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
     private func syncRefreshTimer() {
         guard launched, !rebuilding, !terminating else { return }
         let state = loaded && !seeking ? audioState.state : 0
-        syncVisualizer(state: Int(state)); syncPlayTint()
+        syncVisualizer(state: Int(state)); syncPlayTint(); syncSeekAnimation()
         let shouldRun = loaded && !seeking && state != 3 && state != 4
         if !shouldRun { timer?.invalidate(); timer = nil; return }
         // Slow background checkpoint only; no high-frequency hidden-window redraws.
@@ -975,7 +1118,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             self.audioState = snapshot; self.duration = snapshot.duration
             self.updateCheckpoint(snapshot)
             if snapshot.duration >= 0, let row = self.index, self.tracks.indices.contains(row), self.playlistSummary.measurements[self.tracks[row]] != snapshot.duration {
-                self.playlistSummary.record(snapshot.duration, for: self.tracks[row]); self.updatePlaylistSummaryLabels()
+                self.playlistSummary.record(snapshot.duration, for: self.tracks[row]); self.updatePlaylistSummaryLabels(); self.updateDurationCells(self.tracks[row])
             }
             if snapshot.state == 0 { self.advance(manual: false) }
             else if self.playerVisible || self.playbackContextActive || snapshot.state != previousState { self.refresh() } else { self.syncRefreshTimer() }
@@ -994,31 +1137,31 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         } else if !tracks.isEmpty { start(index ?? 0, resume: checkpointPosition) }
     }
     @objc private func stop() {
-        timer?.invalidate(); timer = nil; generation &+= 1
+        timer?.invalidate(); timer = nil; seekAnimationTimer?.invalidate(); seekAnimationTimer = nil; generation &+= 1
         audioWorker.close(token: generation); loaded = false; opening = false; seeking = false; pendingSeek = nil; pollInFlight = false
         audioState = AudioSnapshot(); duration = -1; checkpointPosition = 0; checkpointDuration = -1
         saveResume(force: true); refresh()
     }
     @objc private func previous() { guard !tracks.isEmpty else { return }; start(max(0, (index ?? 0) - 1)) }
     @objc private func next() { advance(manual: true) }
+    private func finishPlaylist() {
+        stop(); playbackCycle.reset()
+        index = tracks.isEmpty ? nil : 0
+        statusText = index.map { displayName(tracks[$0]) } ?? "No track selected"
+        if let first = tracks.first {
+            checkpointDuration = playlistSummary.measurements[first] ?? -1
+            requestMetadata(first, priority: true)
+        }
+        saveResume(force: true)
+        reloadPlaylists(selection: tracks.isEmpty ? IndexSet() : IndexSet(integer: 0))
+        if !tracks.isEmpty { table.scrollRowToVisible(0); embeddedTable?.scrollRowToVisible(0) }
+        refresh()
+    }
     private func advance(manual: Bool) {
         guard !tracks.isEmpty else { stop(); return }
-        var candidates: [Int]
-        if shuffle, tracks.count > 1 {
-            candidates = tracks.indices.filter { $0 != index }.shuffled()
-        } else {
-            let nextRow = min(tracks.count, (index ?? -1) + 1)
-            candidates = Array(nextRow..<tracks.count)
-            if repeatPlaylist { candidates += Array(0..<nextRow) }
-        }
-        if manual {
-            if let row = candidates.first { start(row) }
-            return
-        }
-        // A dropped folder can contain a damaged or unsupported candidate.
-        // Try each remaining row at most once to prevent repeat-mode loops.
-        if !candidates.isEmpty { startCandidates(candidates, showError: false); return }
-        stop(); statusText = "Playlist finished"; reloadPlaylists(); refresh()
+        let candidates = playbackCycle.candidates(count: tracks.count, current: index, shuffle: shuffle, repeatPlaylist: repeatPlaylist)
+        if !candidates.isEmpty { startCandidates(candidates, showError: manual); return }
+        finishPlaylist()
     }
     @objc private func seek(_ sender: NSSlider) { if loaded, duration > 0 { requestSeek(sender.doubleValue * duration) } }
     private func requestSeek(_ seconds: Double) {
@@ -1049,17 +1192,20 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
             playlistWindow.orderOut(nil)
         } else if compact { compact = false; playlistExpanded = true }
         else { playlistExpanded.toggle() }
-        rebuildPlayer(); saveWindowState()
+        rebuildPlayer(animateDrawer: true); saveWindowState()
     }
     @objc private func toggleSeparatePlaylist() { setPlaylistDetached(!playlistDetached) }
     private func setPlaylistDetached(_ detached: Bool, closing: Bool = false) {
         guard detached != playlistDetached else { return }
         // Save the expanded dimensions before collapsing. Do not overwrite
         // the embedded preference while the playlist is detached.
-        saveNormalDimensions(); playlistDetached = detached
+        saveWindowState(); saveNormalDimensions(); playlistDetached = detached
         prefs.set(detached, forKey: "separatePlaylistVisible")
-        rebuildPlayer()
-        if detached { playlistWindow.makeKeyAndOrderFront(nil) }
+        rebuildPlayer(animateDrawer: true)
+        if detached {
+            if attachment == nil { attachment = PlaylistAttachment.nearby(main: playerWindow.frame, playlist: playlistWindow.frame) }
+            alignAttachedPlaylist(); playlistWindow.makeKeyAndOrderFront(nil)
+        }
         else if !closing { playlistWindow.orderOut(nil); playerWindow.makeKeyAndOrderFront(nil) }
         updateWindowButtons(); saveWindowState()
     }
@@ -1078,7 +1224,7 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         playlistButton?.toolTip = "Show / hide playlist • Right-click: Separate playlist (\(playlistDetached ? "on" : "off"))"
     }
     @objc private func toggleRepeat(_ sender: Any) { repeatPlaylist.toggle(); prefs.set(repeatPlaylist, forKey: "repeat"); updateModeControls(); refresh() }
-    @objc private func toggleShuffle(_ sender: Any) { shuffle.toggle(); prefs.set(shuffle, forKey: "shuffle"); updateModeControls(); refresh() }
+    @objc private func toggleShuffle(_ sender: Any) { shuffle.toggle(); playbackCycle.reset(current: loaded ? index : nil); prefs.set(shuffle, forKey: "shuffle"); updateModeControls(); refresh() }
     private func updateModeControls() {
         repeatMenuItem?.state = repeatPlaylist ? .on : .off; shuffleMenuItem?.state = shuffle ? .on : .off
         for buttons in [embeddedModeButtons, detachedModeButtons].compactMap({ $0 }) {
@@ -1090,6 +1236,21 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         }
     }
     private func format(_ value: Double) -> String { guard value.isFinite, value >= 0, value < Double(Int32.max) else { return "--:--" }; let n = Int(value); return String(format: "%d:%02d", n / 60, n % 60) }
+    private func syncSeekAnimation() {
+        let animate = loaded && !opening && !seeking && audioState.state == 1 && duration > 0 && playerVisible && !terminating && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !animate { seekAnimationTimer?.invalidate(); seekAnimationTimer = nil; return }
+        guard seekAnimationTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0/30, target: self, selector: #selector(animateSeekThumb), userInfo: nil, repeats: true)
+        t.tolerance = 0.008; RunLoop.main.add(t, forMode: .common); seekAnimationTimer = t
+    }
+    @objc private func animateSeekThumb() {
+        guard loaded, !opening, !seeking, audioState.state == 1, duration > 0, playerVisible, !terminating else { syncSeekAnimation(); return }
+        guard let slider = seekSlider, !slider.tracking else { return }
+        let age = ProcessInfo.processInfo.systemUptime - snapshotTime
+        let fraction = SeekProjection.fraction(position: audioState.position, duration: duration, age: age, maxAge: 1.25 / Double(audioPreferences.refreshHz), playing: true)
+        // Skip effectively identical animation frames.
+        if abs(slider.doubleValue - fraction) * max(1, slider.bounds.width) >= 0.025 || fraction == 1 && slider.doubleValue != 1 { slider.doubleValue = fraction }
+    }
     private func refresh() {
         guard titleLabel != nil else { return }
         let displayedTitle = seeking ? "Seeking… " + statusText : statusText
@@ -1102,7 +1263,11 @@ final class PlayerController: NSObject, NSApplicationDelegate, NSTableViewDataSo
         let enabled = loaded && duration > 0
         if seekSlider.isEnabled != enabled { seekSlider.isEnabled = enabled }
         let fraction = displayedDuration > 0 && pos.isFinite ? min(1, max(0, pos/displayedDuration)) : 0
-        if !seekSlider.tracking && (abs(seekSlider.doubleValue - fraction) >= 0.001 || fraction == 0 || fraction == 1) && seekSlider.doubleValue != fraction { seekSlider.doubleValue = fraction }
+        if !seekSlider.tracking {
+            let projected = loaded && !seeking && audioState.state == 1 && playerVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? SeekProjection.fraction(position: pos, duration: displayedDuration, age: ProcessInfo.processInfo.systemUptime - snapshotTime, maxAge: 1.25 / Double(audioPreferences.refreshHz), playing: true) : fraction
+            if seekSlider.doubleValue != projected { seekSlider.doubleValue = projected }
+        }
+        syncSeekAnimation()
         let state = loaded && !seeking ? audioState.state : 0
         syncVisualizer(state: Int(state)); updateCurrentHighlight()
         let playing = loaded && (audioState.state == 1 || audioState.state == 2)

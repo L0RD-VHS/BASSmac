@@ -3,7 +3,7 @@ import Foundation
 // File-system enumeration does not open audio decoders or read metadata.
 // A suffix is only a candidate, not a guarantee of decoder availability.
 struct MediaFiles {
-    static let extensions: Set<String> = ["mp3", "mp2", "mp1", "mpa", "wav", "wave", "aif", "aiff", "aifc", "caf", "au", "snd", "ogg", "oga", "opus", "flac", "m4a", "m4b", "mp4", "aac", "alac", "ac3", "wma", "webm", "mka", "mkv", "ape", "wv", "mpc", "mpp", "mp+", "tta", "spx", "dsf", "dff", "mid", "midi", "kar", "rmi", "xm", "it", "s3m", "mod", "mtm", "umx", "mo3"]
+    static let extensions: Set<String> = ["mp3", "mp2", "mp1", "mpa", "wav", "wave", "aif", "aiff", "aifc", "caf", "au", "snd", "ogg", "oga", "opus", "flac", "m4a", "m4b", "mp4", "aac", "alac", "ac3", "wma", "webm", "mka", "mkv", "ape", "wv", "mpc", "mpp", "mp+", "tta", "spx", "dsf", "dff", "mid", "midi", "kar", "rmi", "xm", "it", "s3m", "mod", "fst", "mtm", "umx", "mo3"]
     static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey]
 
     static func collect(_ urls: [URL], manager: FileManager = .default) -> [URL] {
@@ -142,6 +142,11 @@ struct PlaylistDurationSummary {
         seconds = max(0, seconds)
     }
     private var wholeSeconds: Int { Int(min(Double(Int.max / 2), max(0, seconds.rounded(.down)))) }
+    func rowDuration(for url: URL) -> String {
+        guard let seconds = measurements[url], seconds.isFinite, seconds >= 0 else { return url.isFileURL && measurements[url] == nil ? "…" : "—" }
+        let n = Int(seconds)
+        return n >= 3600 ? String(format: "%d:%02d:%02d", n/3600, n/60%60, n%60) : String(format: "%d:%02d", n/60, n%60)
+    }
     var compactDuration: String {
         let t = wholeSeconds, h = t / 3600, m = t / 60 % 60, s = t % 60
         return h > 0 ? "\(h)h \(m)m" : "\(m)m \(s)s"

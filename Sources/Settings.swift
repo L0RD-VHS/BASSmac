@@ -12,7 +12,7 @@ final class AudioSettingsView: NSObject {
     let view: NSView = SettingsView(frame: NSRect(x: 0, y: 0, width: 508, height: 540))
     private var numbers: [String: NSTextField] = [:]
     private var popups: [String: NSPopUpButton] = [:]
-    private let stopBack = NSButton(checkboxWithTitle: "Stop tracker modules on backward jumps", target: nil, action: nil)
+    private let stopBack = NSButton(checkboxWithTitle: "Stop tracker loops on backward jumps (always enabled)", target: nil, action: nil)
     private let feedback = NSTextField(wrappingLabelWithString: "Audio changes take effect after restarting the player. UI refresh applies immediately.")
     private let diagnostic = NSTextField(wrappingLabelWithString: "")
     private let onSave: (AudioPreferences) -> Void
@@ -56,7 +56,7 @@ final class AudioSettingsView: NSObject {
     func load(_ p: AudioPreferences) {
         for (key, value) in [("buffer",p.buffer),("period",p.updatePeriod),("threads",p.updateThreads),("device",p.devicePeriod),("amp",p.amplification),("sep",p.separation)] { numbers[key]?.integerValue = value }
         for (key, value) in [("src",p.src),("rate",p.moduleRate),("interpolation",p.interpolation),("ramp",p.ramping),("refresh",p.refreshHz)] { popups[key]?.selectItem(withTag: value) }
-        stopBack.state = p.stopBack ? .on : .off
+        stopBack.state = .on; stopBack.isEnabled = false; stopBack.toolTip = "Tracker modules play once; backward jumps stop playback. Some songs with intentional backward jumps may end early."
     }
     @objc private func reset() { load(AudioPreferences()); feedback.stringValue = "Defaults loaded. Click Apply to save."; feedback.textColor = .secondaryLabelColor }
     @objc private func measure() {
